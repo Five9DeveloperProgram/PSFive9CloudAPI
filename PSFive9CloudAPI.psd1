@@ -12,7 +12,7 @@
 RootModule = 'PSFive9CloudAPI.psm1'
 
 # Version number of this module.
-ModuleVersion = '2.1.43'
+ModuleVersion = '2.2'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Desktop', 'Core'
