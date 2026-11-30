@@ -1,70 +1,80 @@
 # PSFive9CloudAPI Installation Script
-# Run this script to install the PSFive9CloudAPI module
+# Installs the module for the current user, for the PowerShell edition running this script
+# (Windows PowerShell 5.1 and PowerShell 7 use different module folders; run it in each you use).
+$ErrorActionPreference = 'Stop'
 Write-Host "Installing PSFive9CloudAPI module..." -ForegroundColor Green
 
+$ModuleName  = 'PSFive9CloudAPI'
+$DownloadUrl = 'https://github.com/Five9DeveloperProgram/PSFive9CloudAPI/archive/refs/heads/main.zip'
+$TempRoot    = Join-Path $env:TEMP "${ModuleName}_install_$([guid]::NewGuid().ToString('N'))"
+
 try {
-    # Get available module paths from PSModulePath environment variable
-    $AvailablePaths = $env:PSModulePath -split ';' | Where-Object { $_ -and (Test-Path $_) }
-    
-    # Determine the best module path
-    # Prefer user profile paths over system paths
-    $ModulesPath = $AvailablePaths | Where-Object { 
-        $_ -like "*$env:USERPROFILE*" -or $_ -like "*Documents*" 
-    } | Select-Object -First 1
-    
-    # If no user path found, use the first available path
-    if (-not $ModulesPath) {
-        $ModulesPath = $AvailablePaths | Select-Object -First 1
+    # GitHub requires TLS 1.2 (Windows PowerShell 5.1 may default to older)
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+    # Per-user module folder for this PowerShell edition (handles OneDrive-redirected Documents)
+    $docs = [Environment]::GetFolderPath('MyDocuments')
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        $ModulesPath = Join-Path $docs 'PowerShell\Modules'
+    } else {
+        $ModulesPath = Join-Path $docs 'WindowsPowerShell\Modules'
     }
-    
-    # If still no path, create default user path
-    if (-not $ModulesPath) {
-        $ModulesPath = "$env:USERPROFILE\Documents\WindowsPowerShell\Modules"
-        New-Item -ItemType Directory -Path $ModulesPath -Force | Out-Null
-    }
-    
+    $ModulePath = Join-Path $ModulesPath $ModuleName
     Write-Host "Using module path: $ModulesPath" -ForegroundColor Cyan
-    
-    $ModulePath = Join-Path $ModulesPath "PSFive9CloudAPI"
-    $TempZip = "$env:TEMP\PSFive9CloudAPI.zip"
-    $DownloadUrl = "https://github.com/Five9DeveloperProgram/PSFive9CloudAPI/archive/refs/heads/main.zip"
-    
-    # Create modules directory if it doesn't exist
-    Write-Host "Creating modules directory..." -ForegroundColor Yellow
+
+    # Never delete a developer's git clone
+    if (Test-Path (Join-Path $ModulePath '.git')) {
+        Write-Warning "$ModulePath is a git clone. Skipping install so your working copy is not deleted. Use 'git pull' instead."
+        return
+    }
+
     New-Item -ItemType Directory -Path $ModulesPath -Force | Out-Null
-    
-    # Remove existing module if present
+    New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null
+
+    # Download and extract to a private temp folder
+    $TempZip = Join-Path $TempRoot "$ModuleName.zip"
+    Write-Host "Downloading module from GitHub..." -ForegroundColor Yellow
+    Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempZip -UseBasicParsing
+
+    Write-Host "Extracting module..." -ForegroundColor Yellow
+    Expand-Archive -Path $TempZip -DestinationPath $TempRoot -Force
+    $Extracted = Join-Path $TempRoot "$ModuleName-main"
+    if (-not (Test-Path $Extracted)) { throw "Unexpected archive layout: $Extracted not found." }
+
+    # Remove existing install (after unloading it)
     if (Test-Path $ModulePath) {
         Write-Host "Removing existing module..." -ForegroundColor Yellow
-        if (Get-Module PSFive9CloudAPI -ErrorAction SilentlyContinue) {
-            Remove-Module PSFive9CloudAPI -Force
+        if (Get-Module $ModuleName -ErrorAction SilentlyContinue) {
+            Remove-Module $ModuleName -Force
             Write-Host "Unloaded existing module from memory" -ForegroundColor Yellow
         }
-        Start-Sleep -Milliseconds 500
-        Remove-Item $ModulePath -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $ModulePath -Recurse -Force
     }
-    
-    # Download the ZIP file
-    Write-Host "Downloading module from GitHub..." -ForegroundColor Yellow
-    Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempZip
-    
-    # Extract the ZIP file
-    Write-Host "Extracting module..." -ForegroundColor Yellow
-    Expand-Archive -Path $TempZip -DestinationPath $env:TEMP -Force
-    
-    # Move the extracted folder to the correct location and rename it
+
+    # Install
     Write-Host "Installing module..." -ForegroundColor Yellow
-    Move-Item -Path "$env:TEMP\PSFive9CloudAPI-main" -Destination $ModulePath -Force
-    
-    # Clean up temporary files
-    Write-Host "Cleaning up temporary files..." -ForegroundColor Yellow
-    Remove-Item $TempZip -Force
-    
-    Write-Host "PSFive9CloudAPI module installed successfully!" -ForegroundColor Green
+    Move-Item -Path $Extracted -Destination $ModulePath -Force
+    Get-ChildItem $ModulePath -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+
+    # Safety net: make sure FunctionsToExport lists the public functions so commands auto-load
+    $updater = Join-Path $ModulePath 'Update-Manifest.ps1'
+    if (Test-Path $updater) {
+        try { & $updater } catch { Write-Warning "Could not refresh the manifest export list: $($_.Exception.Message)" }
+    }
+
+    # Verify
+    Import-Module (Join-Path $ModulePath "$ModuleName.psd1") -Force -Global
+    $count = @(Get-Command -Module $ModuleName).Count
+    if ($count -eq 0) { Write-Warning "Module imported but no commands were exported. Check the manifest." }
+
+    Write-Host "$ModuleName module installed successfully! ($count commands)" -ForegroundColor Green
     Write-Host "Module location: $ModulePath" -ForegroundColor Cyan
-    Write-Host "You can now import the module with: Import-Module PSFive9CloudAPI" -ForegroundColor Cyan
-    
-} catch {
+    Write-Host "Commands load automatically in new PowerShell windows. Start with: Connect-Five9Cloud" -ForegroundColor Cyan
+}
+catch {
     Write-Error "Installation failed: $($_.Exception.Message)"
     exit 1
+}
+finally {
+    if (Test-Path $TempRoot) { Remove-Item $TempRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

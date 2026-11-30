@@ -1,4 +1,4 @@
-﻿function Connect-Five9Cloud {
+function Connect-Five9Cloud {
     [CmdletBinding(DefaultParameterSetName = 'CloudAuth')]
     param(
         [ValidateSet('us','uk','eu','ca')][string]$Region = 'us',
@@ -15,41 +15,94 @@
     )
 
     # ── Auto-update check ──────────────────────────────────────────────────────
+    $needsReimport = $false
+    $modulePath    = $null
+    $remoteVer     = $null
+
     if (-not $SkipUpdateCheck) {
+        $tempDir = $null
         try {
-            Write-Verbose "Checking for PSFive9CloudAPI updates..."
-            $psdUrl    = 'https://raw.githubusercontent.com/Five9DeveloperProgram/PSFive9CloudAPI/main/PSFive9CloudAPI.psd1'
-            $rawPsd1   = (Invoke-WebRequest -Uri $psdUrl -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop).Content
-            $remoteVer = [regex]::Match($rawPsd1, "ModuleVersion\s*=\s*'([^']+)'").Groups[1].Value
-            $localVer  = (Get-Module PSFive9CloudAPI -ErrorAction SilentlyContinue).Version.ToString()
+            $mod = $MyInvocation.MyCommand.Module
+            if (-not $mod) { $mod = Get-Module PSFive9CloudAPI -ErrorAction SilentlyContinue | Select-Object -First 1 }
 
-            if ($remoteVer -and $localVer -and ([version]$remoteVer -gt [version]$localVer)) {
-                Write-Verbose "Update available: v$localVer -> v$remoteVer. Downloading..."
+            if (-not $mod) {
+                Write-Verbose "Update check skipped: module not found."
+            }
+            elseif (Test-Path (Join-Path $mod.ModuleBase '.git')) {
+                Write-Verbose "Update check skipped: module is a git clone."
+            }
+            else {
+                $modulePath = $mod.ModuleBase
+                $localVer   = $mod.Version
 
-                $modulePath = (Get-Module PSFive9CloudAPI -ErrorAction SilentlyContinue).ModuleBase
-                if ($modulePath) {
+                # GitHub requires TLS 1.2 (Windows PowerShell 5.1 may default to older)
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+                Write-Verbose "Checking for PSFive9CloudAPI updates..."
+                $psdUrl  = 'https://raw.githubusercontent.com/Five9DeveloperProgram/PSFive9CloudAPI/main/PSFive9CloudAPI.psd1'
+                $rawPsd1 = (Invoke-WebRequest -Uri $psdUrl -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop).Content
+                $m       = [regex]::Match($rawPsd1, "ModuleVersion\s*=\s*'([^']+)'")
+
+                if ($m.Success -and ([version]$m.Groups[1].Value -gt $localVer)) {
+                    $remoteVer = $m.Groups[1].Value
+                    Write-Verbose "Update available: v$localVer -> v$remoteVer. Downloading..."
+
                     $zipUrl  = 'https://github.com/Five9DeveloperProgram/PSFive9CloudAPI/archive/refs/heads/main.zip'
-                    $tempZip = "$env:TEMP\PSFive9CloudAPI_update.zip"
-                    $tempDir = "$env:TEMP\PSFive9CloudAPI_update"
+                    $tempDir = Join-Path $env:TEMP "PSFive9CloudAPI_update_$([guid]::NewGuid().ToString('N'))"
+                    $tempZip = Join-Path $tempDir 'update.zip'
+                    New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
-                    Invoke-WebRequest -Uri $zipUrl -OutFile $tempZip -UseBasicParsing -ErrorAction Stop
-                    if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force }
+                    Invoke-WebRequest -Uri $zipUrl -OutFile $tempZip -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
                     Expand-Archive -Path $tempZip -DestinationPath $tempDir -Force
-                    Remove-Item $tempZip -Force
+                    $src = Join-Path $tempDir 'PSFive9CloudAPI-main'
+                    if (-not (Test-Path $src)) { throw "Unexpected archive layout." }
 
-                    Get-ChildItem "$tempDir\PSFive9CloudAPI-main" -Include '*.ps1','*.psm1','*.psd1' -Recurse |
-                        ForEach-Object { Copy-Item $_.FullName -Destination $modulePath -Force }
+                    # Root files (manifest is copied last so a failed copy never advertises a new version)
+                    foreach ($f in 'PSFive9CloudAPI.psm1', 'Update-Manifest.ps1') {
+                        $p = Join-Path $src $f
+                        if (Test-Path $p) { Copy-Item $p -Destination (Join-Path $modulePath $f) -Force }
+                    }
 
-                    Remove-Item $tempDir -Recurse -Force
-                    $script:_Five9NeedsReimport = $true
-                    $script:_Five9RemoteVer     = $remoteVer
+                    # public / private: copy with folder structure, then remove files deleted upstream
+                    foreach ($sub in 'public', 'private') {
+                        $srcSub = Get-ChildItem $src -Directory | Where-Object { $_.Name -ieq $sub } | Select-Object -First 1
+                        if (-not $srcSub) { continue }
+
+                        $dstSub = Get-ChildItem $modulePath -Directory -ErrorAction SilentlyContinue |
+                                  Where-Object { $_.Name -ieq $sub } | Select-Object -First 1
+                        $dstPath = if ($dstSub) { $dstSub.FullName } else { Join-Path $modulePath $sub }
+                        New-Item -ItemType Directory -Path $dstPath -Force | Out-Null
+
+                        $keep = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                        Get-ChildItem $srcSub.FullName -Filter '*.ps1' -Recurse -File | ForEach-Object {
+                            $rel  = $_.FullName.Substring($srcSub.FullName.Length).TrimStart('\', '/')
+                            $dest = Join-Path $dstPath $rel
+                            New-Item -ItemType Directory -Path (Split-Path $dest) -Force | Out-Null
+                            Copy-Item $_.FullName -Destination $dest -Force
+                            [void]$keep.Add($rel)
+                        }
+
+                        Get-ChildItem $dstPath -Filter '*.ps1' -Recurse -File | ForEach-Object {
+                            $rel = $_.FullName.Substring($dstPath.Length).TrimStart('\', '/')
+                            if (-not $keep.Contains($rel)) {
+                                Write-Verbose "Removing stale file: $rel"
+                                Remove-Item $_.FullName -Force
+                            }
+                        }
+                    }
+
+                    Copy-Item (Join-Path $src 'PSFive9CloudAPI.psd1') -Destination (Join-Path $modulePath 'PSFive9CloudAPI.psd1') -Force
+
+                    $needsReimport = $true
                     Write-Verbose "Files updated. Will reimport after connecting."
+                } else {
+                    Write-Verbose "PSFive9CloudAPI is current (v$localVer)."
                 }
-            } else {
-                Write-Verbose "PSFive9CloudAPI is current (v$localVer)."
             }
         } catch {
             Write-Verbose "Update check skipped: $_"
+        } finally {
+            if ($tempDir -and (Test-Path $tempDir)) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
         }
     }
     # ──────────────────────────────────────────────────────────────────────────
@@ -76,11 +129,10 @@
     # ──────────────────────────────────────────────────────────────────────────
 
     # ── Reimport if updated ────────────────────────────────────────────────────
-    if ($script:_Five9NeedsReimport) {
-        $script:_Five9NeedsReimport = $false
+    if ($needsReimport) {
         Write-Verbose "Reimporting updated module..."
-        Import-Module PSFive9CloudAPI -Force -Global
-        Write-Verbose "PSFive9CloudAPI updated to v$($script:_Five9RemoteVer) and active."
+        Import-Module (Join-Path $modulePath 'PSFive9CloudAPI.psd1') -Force -Global
+        Write-Verbose "PSFive9CloudAPI updated to v$remoteVer and active."
     }
     # ──────────────────────────────────────────────────────────────────────────
 }
