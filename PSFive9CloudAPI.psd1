@@ -12,7 +12,7 @@
 RootModule = 'PSFive9CloudAPI.psm1'
 
 # Version number of this module.
-ModuleVersion = '2.2.1'
+ModuleVersion = '2.2.2'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Desktop', 'Core'
@@ -241,7 +241,7 @@ FunctionsToExport = @(
     'Start-Five9CloudCampaignIvrDebugger'
     'Stop-Five9CloudCampaign'
     'Test-Five9CloudConnection'
-), 'Get-Five9CloudAniGroupNumbers', 
+), 'Get-Five9CloudAniGroupNumbers', 'Get-Five9CloudFileDestinations',
                'Get-Five9CloudAniGroups', 'Remove-Five9CloudAniGroupNumber', 
                'Get-Five9CloudApplications', 'Remove-Five9CloudUserApplication', 
                'Set-Five9CloudUserApplication', 'Add-Five9CloudCampaignConnector', 
