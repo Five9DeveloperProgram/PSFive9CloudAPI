@@ -12,7 +12,7 @@
 RootModule = 'PSFive9CloudAPI.psm1'
 
 # Version number of this module.
-ModuleVersion = '2.2'
+ModuleVersion = '2.2.1'
 
 # Supported PSEditions
 CompatiblePSEditions = 'Desktop', 'Core'
@@ -120,6 +120,7 @@ FunctionsToExport = @(
     'Get-Five9CloudDomainVerintPackages'
     'Get-Five9CloudEmailConfigurations'
     'Get-Five9CloudEmailNotificationSettings'
+    'Get-Five9CloudFileDestinations'
     'Get-Five9CloudIdpPolicyDetails'
     'Get-Five9CloudInboundCampaignDetails'
     'Get-Five9CloudInternalCallsSettings'
