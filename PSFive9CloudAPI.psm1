@@ -1,9 +1,14 @@
 # Auto-import public and private function scripts
-$public = @(Get-ChildItem -Path (Join-Path $PSScriptRoot 'Public') -Filter '*.ps1' -Recurse -ErrorAction SilentlyContinue |
+# Folder names are matched case-insensitively so the module also loads on Linux (case-sensitive file systems)
+$moduleDirs = @(Get-ChildItem -Path $PSScriptRoot -Directory -ErrorAction SilentlyContinue)
+$publicDir  = $moduleDirs | Where-Object { $_.Name -ieq 'public' }  | Select-Object -First 1
+$privateDir = $moduleDirs | Where-Object { $_.Name -ieq 'private' } | Select-Object -First 1
+
+$public = @($(if ($publicDir) { Get-ChildItem -Path $publicDir.FullName -Filter '*.ps1' -Recurse -ErrorAction SilentlyContinue }) |
             Where-Object { $_.Name -notmatch '\.Tests\.ps1$' } |
             Sort-Object FullName)
 
-$private = @(Get-ChildItem -Path (Join-Path $PSScriptRoot 'Private') -Filter '*.ps1' -Recurse -ErrorAction SilentlyContinue |
+$private = @($(if ($privateDir) { Get-ChildItem -Path $privateDir.FullName -Filter '*.ps1' -Recurse -ErrorAction SilentlyContinue }) |
              Where-Object { $_.Name -notmatch '\.Tests\.ps1$' } |
              Sort-Object FullName)
 

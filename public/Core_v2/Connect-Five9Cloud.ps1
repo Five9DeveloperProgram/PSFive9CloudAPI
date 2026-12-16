@@ -48,7 +48,7 @@ function Connect-Five9Cloud {
                     Write-Verbose "Update available: v$localVer -> v$remoteVer. Downloading..."
 
                     $zipUrl  = 'https://github.com/Five9DeveloperProgram/PSFive9CloudAPI/archive/refs/heads/main.zip'
-                    $tempDir = Join-Path $env:TEMP "PSFive9CloudAPI_update_$([guid]::NewGuid().ToString('N'))"
+                    $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) "PSFive9CloudAPI_update_$([guid]::NewGuid().ToString('N'))"
                     $tempZip = Join-Path $tempDir 'update.zip'
                     New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 

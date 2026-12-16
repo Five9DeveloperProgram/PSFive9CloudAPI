@@ -47,6 +47,18 @@ Specify a region other than US:
 Connect-Five9Cloud -Username "user@domain.com" -Password "password" -Region "EU"
 ```
 
+## Using with Claude
+
+`claude_skill.md` is a Claude skill that helps you install the module, connect safely,
+and write your own scripts with its functions (with a dry run before any change).
+
+- **Add it:** download `claude_skill.md`, save it as `SKILL.md` inside a folder named
+  `psfive9cloudapi`, zip that folder, then in Claude open **Customize > Skills**, click
+  **+**, **Create skill**, **Upload a skill**, and choose the zip.
+- **Keep it current:** the skill checks GitHub for a newer version at the start of a chat
+  and, when one exists, tells you and gives you a one-step PowerShell command to build the
+  new zip. Skills shared with you by someone in your organization update automatically.
+
 ## Requirements
 
 - PowerShell 5.1 or later

@@ -67,7 +67,9 @@ $names = @($files.BaseName | Sort-Object -Unique)
 $text = [System.IO.File]::ReadAllText($manifestPath)
 $nl   = if ($text -match "`r`n") { "`r`n" } else { "`n" }
 
-$pattern = '(?m)^(?<indent>[ \t]*)FunctionsToExport\s*=\s*(?:@\([^)]*\)|''[^'']*''|"[^"]*")'
+# Also consumes any comma-separated entries left after the list (e.g. @(...), 'A', 'B'),
+# which would otherwise turn the generated list into a single nested element.
+$pattern = '(?m)^(?<indent>[ \t]*)FunctionsToExport\s*=\s*(?:@\([^)]*\)|''[^'']*''|"[^"]*")(?:\s*,\s*(?:''[^'']*''|"[^"]*"))*'
 if ($text -notmatch $pattern) { throw "Could not find an active FunctionsToExport entry in the manifest." }
 
 $new = [regex]::Replace($text, $pattern, {
@@ -77,7 +79,22 @@ $new = [regex]::Replace($text, $pattern, {
     "${indent}FunctionsToExport = @($nl$items$nl$indent)"
 })
 
+# Checks what PowerShell will actually export, not just the text of the list
+function Test-ExportList ([string]$Path) {
+    $listed = @((Import-PowerShellDataFile -Path $Path).FunctionsToExport)
+    $nested = @($listed | Where-Object { $_ -isnot [string] })
+    if ($nested.Count -gt 0) { return "FunctionsToExport contains a nested list; leftover entries follow the generated list." }
+    $diff = @(Compare-Object -ReferenceObject $names -DifferenceObject $listed)
+    if ($diff.Count -gt 0) { return "FunctionsToExport differs from the public folder: $(($diff | ForEach-Object { $_.InputObject }) -join ', ')" }
+    return $null
+}
+
 if ($Check) {
+    $problem = Test-ExportList $manifestPath
+    if ($problem) {
+        Write-Error "PSFive9CloudAPI.psd1: $problem Run .\Update-Manifest.ps1"
+        exit 1
+    }
     if ($new -ne $text) {
         Write-Error "PSFive9CloudAPI.psd1 FunctionsToExport is out of date. Run .\Update-Manifest.ps1"
         exit 1
@@ -116,3 +133,5 @@ try {
 } catch {
     throw "Manifest failed validation after update: $($_.Exception.Message)"
 }
+$problem = Test-ExportList $manifestPath
+if ($problem) { throw "Manifest export list is still wrong after update: $problem" }

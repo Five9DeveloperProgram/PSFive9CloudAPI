@@ -6,18 +6,24 @@ Write-Host "Installing PSFive9CloudAPI module..." -ForegroundColor Green
 
 $ModuleName  = 'PSFive9CloudAPI'
 $DownloadUrl = 'https://github.com/Five9DeveloperProgram/PSFive9CloudAPI/archive/refs/heads/main.zip'
-$TempRoot    = Join-Path $env:TEMP "${ModuleName}_install_$([guid]::NewGuid().ToString('N'))"
+$TempRoot    = Join-Path ([System.IO.Path]::GetTempPath()) "${ModuleName}_install_$([guid]::NewGuid().ToString('N'))"
 
 try {
     # GitHub requires TLS 1.2 (Windows PowerShell 5.1 may default to older)
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     # Per-user module folder for this PowerShell edition (handles OneDrive-redirected Documents)
-    $docs = [Environment]::GetFolderPath('MyDocuments')
-    if ($PSVersionTable.PSEdition -eq 'Core') {
-        $ModulesPath = Join-Path $docs 'PowerShell\Modules'
+    $onWindows = ($PSVersionTable.PSEdition -ne 'Core') -or $IsWindows
+    if (-not $onWindows) {
+        # macOS / Linux: PowerShell 7's per-user module folder
+        $ModulesPath = Join-Path (Join-Path (Join-Path (Join-Path $HOME '.local') 'share') 'powershell') 'Modules'
     } else {
-        $ModulesPath = Join-Path $docs 'WindowsPowerShell\Modules'
+        $docs = [Environment]::GetFolderPath('MyDocuments')
+        if ($PSVersionTable.PSEdition -eq 'Core') {
+            $ModulesPath = Join-Path (Join-Path $docs 'PowerShell') 'Modules'
+        } else {
+            $ModulesPath = Join-Path (Join-Path $docs 'WindowsPowerShell') 'Modules'
+        }
     }
     $ModulePath = Join-Path $ModulesPath $ModuleName
     Write-Host "Using module path: $ModulesPath" -ForegroundColor Cyan
@@ -54,7 +60,8 @@ try {
     # Install
     Write-Host "Installing module..." -ForegroundColor Yellow
     Move-Item -Path $Extracted -Destination $ModulePath -Force
-    Get-ChildItem $ModulePath -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+    # Unblock-File is Windows/macOS only; it throws on Linux even with -ErrorAction SilentlyContinue
+    try { Get-ChildItem $ModulePath -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch { }
 
     # Safety net: make sure FunctionsToExport lists the public functions so commands auto-load
     $updater = Join-Path $ModulePath 'Update-Manifest.ps1'
@@ -72,8 +79,8 @@ try {
     Write-Host "Commands load automatically in new PowerShell windows. Start with: Connect-Five9Cloud" -ForegroundColor Cyan
 }
 catch {
+    # Write-Error rather than exit: under 'irm ... | iex', exit would close the user's PowerShell window
     Write-Error "Installation failed: $($_.Exception.Message)"
-    exit 1
 }
 finally {
     if (Test-Path $TempRoot) { Remove-Item $TempRoot -Recurse -Force -ErrorAction SilentlyContinue }
